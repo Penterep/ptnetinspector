@@ -328,6 +328,7 @@ def get_help() -> list:
             ["", "   Layer 2 and switching"],
             ["", "      TRUNK                 Port receives 802.1Q tagged frames (trunk port)"],
             ["", "      DTP                   Port negotiates trunking with DTP (switch spoofing)"],
+            ["", "      DTP-PROBE             Port switches to trunk after a DTP desirable frame (active)"],
             ["", "      4-SNOOPING            IPv4 multicast delivered to ports that did not join (IGMP snooping)"],
             ["", "      6-SNOOPING            IPv6 multicast delivered to ports that did not join (MLD snooping)"],
             ["", "      4-MCAST-GROUPS        Sensitive IPv4 multicast groups (IPTV, audio, industrial, PTP) readable from the port"],

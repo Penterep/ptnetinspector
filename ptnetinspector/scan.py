@@ -989,6 +989,7 @@ _ACTIVE_PROBES = {
     "FHRP-PROBE": Send.send_fhrp_takeover,
     "4-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v4,
     "6-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v6,
+    "DTP-PROBE": Send.send_dtp_desirable,
 }
 _ACTIVE_PROBE_CAPTURE = 70
 

@@ -193,6 +193,33 @@ class Send:
             )
 
     @staticmethod
+    def send_dtp_desirable(interface):
+        # Offer trunk negotiation with a DTP desirable frame, so a port left in a
+        # dynamic mode reveals it switches to a trunk and exposes every VLAN.
+        if not Interface(interface).check_interface():
+            return
+        src_mac = get_if_hwaddr(interface)
+        neighbor = bytes.fromhex(src_mac.replace(":", ""))
+        payload = (b"\x01"
+                   + b"\x00\x01\x00\x05\x00"
+                   + b"\x00\x02\x00\x05\x03"
+                   + b"\x00\x03\x00\x05\xa5"
+                   + b"\x00\x04\x00\x0a" + neighbor)
+        frame = (Dot3(src=src_mac, dst="01:00:0c:cc:cc:cc")
+                 / LLC(dsap=0xaa, ssap=0xaa, ctrl=3)
+                 / SNAP(OUI=0x00000c, code=0x2004)
+                 / Raw(load=payload))
+        sendp_with_retries(
+            packets=frame,
+            interface=interface,
+            logger=logger,
+            context="send-dtp-desirable",
+            retries=1,
+            retry_delay=0.05,
+            verbose=False,
+        )
+
+    @staticmethod
     def send_mcast_group_join_v4(interface):
         # Subscribe to well-known sensitive IPv4 multicast groups (SAP session
         # announcements, PTP) so a port that may join them without a filter
