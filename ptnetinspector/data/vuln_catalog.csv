@@ -66,6 +66,8 @@
 "Network","p","","PTV-NET-TRUNK-MISCONF","Network delivers 802.1Q tagged frames to the port","TRUNK","PTL-NET-TRUNK-MISCONF"
 "Network","p","","PTV-NET-DTP-MISCONF","Port negotiates trunking with DTP","DTP","PTL-NET-DTP-MISCONF"
 "Network","a","","PTV-NET-DTP-PROBE-MISCONF","Port switches to trunk after an unsolicited DTP desirable frame","DTP-PROBE","PTL-NET-DTP-PROBE-MISCONF"
+"Network","a","","PTV-NET-MITM-MACFLOOD","Switch does not limit the number of learned source MACs (no port security)","MAC-FLOODING","PTL-NET-MITM-MACFLOOD"
+"Network","a","","PTV-NET-DOS-MACFLOOD","Switch stops forwarding under sustained MAC flooding (denial of service)","MAC-FLOODING-DOS","PTL-NET-DOS-MACFLOOD"
 "Network","p","4","PTV-NET-4-INVENTORY-IDENT","Network reveals IPv4 devices and the ports they use to passive observation","4-INVENTORY","PTL-NET-4-INVENTORY-IDENT"
 "Node","p","4","PTV-NET-4-INVENTORY-IDENTDEV","Device reveals its IPv4 address and the ports it uses to passive observation","4-INVENTORY","PTL-NET-4-INVENTORY-IDENT"
 "Network","p","6","PTV-NET-6-INVENTORY-IDENT","Network reveals IPv6 devices and the ports they use to passive observation","6-INVENTORY","PTL-NET-6-INVENTORY-IDENT"

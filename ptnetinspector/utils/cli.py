@@ -240,6 +240,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("-rdns", dest="reverse_dns", action="store_true", default=False)
     parser.add_argument("-ts", dest="target_codes", nargs="+", help="filter vulnerabilities by code (space-separated)")
     parser.add_argument("-tmpret", dest="tmp_retention", type=float, default=1800.0, help="temporary file retention in seconds (default: 1800)")
+    parser.add_argument("-mac-flood-time", dest="mac_flood_time", type=int, default=45, help="MAC-FLOODING-DOS sustained flood duration in seconds (default: 45)")
 
     # Print help message if no arguments provided or "-h" is used
     if len(sys.argv) == 1 or "-h" in sys.argv:
@@ -329,6 +330,8 @@ def get_help() -> list:
             ["", "      TRUNK                 Port receives 802.1Q tagged frames (trunk port)"],
             ["", "      DTP                   Port negotiates trunking with DTP (switch spoofing)"],
             ["", "      DTP-PROBE             Port switches to trunk after a DTP desirable frame (active)"],
+            ["", "      MAC-FLOODING          Switch does not limit learned source MACs, port security missing (active)"],
+            ["", "      MAC-FLOODING-DOS      Switch stops forwarding under sustained MAC flooding, denial of service (active, destructive)"],
             ["", "      4-SNOOPING            IPv4 multicast delivered to ports that did not join (IGMP snooping)"],
             ["", "      6-SNOOPING            IPv6 multicast delivered to ports that did not join (MLD snooping)"],
             ["", "      4-MCAST-GROUPS        Sensitive IPv4 multicast groups (IPTV, audio, industrial, PTP) readable from the port"],
@@ -392,6 +395,7 @@ def get_help() -> list:
             ["-6", "Only IPv6 traffic"],
             ["", "   default: IPv6 only; add -4 to also scan IPv4"],
             ["-tmpret", "Temporary file retention in seconds (default: 1800; set small for dev reset)"],
+            ["-mac-flood-time", "Duration of the MAC-FLOODING-DOS sustained flood in seconds (default: 45)"],
             ["-h", "Show this help message and exit"]
         ]},
         {"passive scan options (mode p)": [

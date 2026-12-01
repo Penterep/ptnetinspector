@@ -242,14 +242,17 @@ def _forked_target(fn, args):
 
 class Sniff:
     @staticmethod
-    def scan_async(interface):
+    def scan_async(interface, bpf_filter=None):
         """
         Start asynchronous sniffing.
 
-        input: interface (str)
+        input: interface (str), bpf_filter (str or None)
         output: AsyncSniffer object
         """
-        packets = AsyncSniffer(iface=interface)
+        if bpf_filter:
+            packets = AsyncSniffer(iface=interface, filter=bpf_filter)
+        else:
+            packets = AsyncSniffer(iface=interface)
 
         # # Store original stop method
         # original_stop = packets.stop
@@ -990,13 +993,20 @@ _ACTIVE_PROBES = {
     "4-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v4,
     "6-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v6,
     "DTP-PROBE": Send.send_dtp_desirable,
+    "MAC-FLOODING": Send.send_mac_flood,
+    "MAC-FLOODING-DOS": Send.send_mac_flood_dos,
 }
+# The MAC flooding probes put thousands of frames from random 02:00:00 source MACs
+# on the wire; drop them from their own capture so only the switch's forwarding is
+# recorded and the capture stays small.
+_MAC_FLOOD_CODES = {"MAC-FLOODING", "MAC-FLOODING-DOS"}
+_MAC_FLOOD_FILTER = "not (ether[6] = 0x02 and ether[7] = 0x00 and ether[8] = 0x00)"
 _ACTIVE_PROBE_CAPTURE = 70
 
 
 class Run:
     @staticmethod
-    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None, target_codes=None):
+    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None, target_codes=None, mac_flood_time=45):
         """Run normal (passive/active/802.1x) scanning workflow.
 
         Args:
@@ -1058,11 +1068,17 @@ class Run:
                 selected_codes = {code.upper() for code in target_codes} if target_codes else set()
                 active_probes = [probe for code, probe in _ACTIVE_PROBES.items() if code in selected_codes]
                 if active_probes:
-                    probe_capture = Sniff.scan_async(interface)
+                    probe_filter = _MAC_FLOOD_FILTER if selected_codes & _MAC_FLOOD_CODES else None
+                    probe_capture = Sniff.scan_async(interface, probe_filter)
                     probe_capture.start()
                     time.sleep(1)
-                    for probe in active_probes:
-                        probe(interface)
+                    for code, probe in _ACTIVE_PROBES.items():
+                        if code not in selected_codes:
+                            continue
+                        if code == "MAC-FLOODING-DOS":
+                            probe(interface, mac_flood_time)
+                        else:
+                            probe(interface)
                     time.sleep(timeout if timeout and timeout > 0 else _ACTIVE_PROBE_CAPTURE)
                     probe_capture.stop()
                     with _csv_guard():
