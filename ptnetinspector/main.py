@@ -545,6 +545,7 @@ def main():
         target_ips=set(target_ips) if target_ips else None,
         sip=sip,
         check_addresses=check_addresses,
+        fhrp_password=args.fhrp_password,
     )
 
     json_output_path = get_tmp_path(interface) / "ptnetinspector-output.json"

@@ -51,7 +51,7 @@ def _glbp(authenticated=False):
     return Ether(src=ROUTER_MAC) / IP(src="172.16.10.2", dst="224.0.0.102") / UDP(sport=3222, dport=3222) / Raw(load=load)
 
 
-def _run(packets=(), target_codes=None, smac=SCANNER_MAC):
+def _run(packets=(), target_codes=None, smac=SCANNER_MAC, fhrp_password="hide"):
     with tempfile.TemporaryDirectory() as tmpdir:
         vuln_file = Path(tmpdir) / "vulnerability.csv"
         interface = f"testif-{uuid4().hex[:8]}"
@@ -83,6 +83,7 @@ def _run(packets=(), target_codes=None, smac=SCANNER_MAC):
             dns=[],
             target_codes=target_codes,
             vulnerability_file=str(vuln_file),
+            fhrp_password=fhrp_password,
         )
         vuln.store_fhrp_vulnerability()
 
@@ -95,6 +96,10 @@ def _run(packets=(), target_codes=None, smac=SCANNER_MAC):
             result = json.load(open(results_file)).get("FHRP")
         vulns = [v["vulnCode"] for v in ptjsonlib_object.json_object["results"]["vulnerabilities"]]
         return net_rows, result, vulns
+
+
+def _json_vulns():
+    return ptjsonlib_object.json_object["results"]["vulnerabilities"]
 
 
 def test_hsrp_plaintext_is_a_finding():
@@ -161,3 +166,49 @@ def test_password_is_not_disclosed_in_output():
     _, result, _ = _run([(ROUTER_MAC, _hsrp(auth=b"secretpw"))])
     blob = json.dumps(result) + json.dumps(_run([(ROUTER_MAC, _hsrp(auth=b"secretpw"))])[1])
     assert "secretpw" not in blob
+
+
+def test_password_hidden_by_default_in_table_and_poc():
+    _, result, _ = _run([(ROUTER_MAC, _hsrp(auth=b"secretpw"))])
+    poc = json.dumps(_json_vulns())
+    assert "plaintext (hidden)" in json.dumps(result)
+    assert "plaintext (hidden)" in poc
+    assert "secretpw" not in poc
+
+
+def test_hsrp_password_shown_on_request():
+    _, result, vulns = _run([(ROUTER_MAC, _hsrp())], fhrp_password="show")
+    assert result["label"] == 1
+    assert vulns == [FHRP_CODE]
+    assert 'plaintext \\"cisco\\"' in json.dumps(result)
+    assert 'plaintext \\"cisco\\"' in json.dumps(_json_vulns())
+
+
+def test_vrrp2_password_shown_on_request():
+    pkt = (Ether(src=ROUTER_MAC) / IP(src="172.16.10.2", proto=112, dst="224.0.0.18")
+           / VRRP(version=2, vrid=1, priority=100, addrlist=["172.16.10.1"], authtype=1,
+                  auth1=int.from_bytes(b"vrrp", "big"), auth2=int.from_bytes(b"pw\x00\x00", "big")))
+    _, result, vulns = _run([(ROUTER_MAC, pkt)], fhrp_password="show")
+    assert result["label"] == 1
+    assert 'plaintext \\"vrrppw\\"' in json.dumps(_json_vulns())
+
+
+def test_show_does_not_change_authenticated_groups():
+    _, md5, vulns = _run([(ROUTER_MAC, _hsrp(md5=True))], fhrp_password="show")
+    assert md5["label"] == 0
+    assert vulns == []
+    _, v3, _ = _run([(ROUTER_MAC, _vrrp3())], fhrp_password="show")
+    assert v3["label"] == 1
+    assert "plaintext" not in json.dumps(v3)
+
+
+def test_show_without_finding_has_empty_vulnerabilities():
+    _, result, vulns = _run([], fhrp_password="show")
+    assert result["label"] == 2
+    assert vulns == []
+
+
+def test_poc_prefers_the_plaintext_group():
+    _, _, vulns = _run([(ROUTER_MAC, _vrrp3()), (ROUTER_MAC, _hsrp())], fhrp_password="show")
+    assert vulns == [FHRP_CODE]
+    assert 'plaintext \\"cisco\\"' in json.dumps(_json_vulns())
