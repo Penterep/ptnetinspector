@@ -995,6 +995,7 @@ _ACTIVE_PROBES = {
     "DTP-PROBE": Send.send_dtp_desirable,
     "MAC-FLOODING": Send.send_mac_flood,
     "MAC-FLOODING-DOS": Send.send_mac_flood_dos,
+    "ARP-SCAN": Send.send_arp_scan,
 }
 # The MAC flooding probes put thousands of frames from random 02:00:00 source MACs
 # on the wire; drop them from their own capture so only the switch's forwarding is

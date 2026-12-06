@@ -16,6 +16,7 @@ import logging
 from dataclasses import dataclass
 from typing import List
 
+import netifaces
 from scapy.all import *
 from scapy.layers.eap import EAPOL
 from scapy.layers.inet6 import ICMPv6ND_NA, ICMPv6NDOptDstLLAddr
@@ -345,6 +346,48 @@ class Send:
             return
         for group in ("ff05::181", "ff0e::181"):
             SendIPv6.send_mld_snoop_probe(interface, group)
+
+    @staticmethod
+    def _arp_scan_network(interface):
+        # The subnet of the interface's first IPv4 address. A subnet larger than
+        # /22 is cut down to the /24 around the address to bound the sweep.
+        for entry in netifaces.ifaddresses(interface).get(netifaces.AF_INET, []):
+            address, netmask = entry.get("addr"), entry.get("netmask")
+            if not address or not netmask:
+                continue
+            network = ipaddress.ip_interface(f"{address}/{netmask}").network
+            if network.prefixlen < 22:
+                network = ipaddress.ip_interface(f"{address}/24").network
+            return address, network
+        return None, None
+
+    @staticmethod
+    def send_arp_scan(interface):
+        # Sweep the interface's IPv4 subnet with ARP requests, so every host in
+        # it reveals its MAC, including hosts that never send anything on their own.
+        if not Interface(interface).check_interface():
+            return
+        src_ip, network = Send._arp_scan_network(interface)
+        targets = [str(host) for host in network.hosts() if str(host) != src_ip] if network else []
+        with open(get_csv_path("arp_scan.csv"), "w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["network", "targets"])
+            writer.writeheader()
+            writer.writerow({"network": str(network) if network else "", "targets": len(targets)})
+        if not targets:
+            return
+        src_mac = get_if_hwaddr(interface)
+        packets = [
+            Ether(src=src_mac, dst="ff:ff:ff:ff:ff:ff")
+            / ARP(op=1, hwsrc=src_mac, psrc=src_ip, pdst=target)
+            for target in targets
+        ]
+        for _ in range(2):
+            for start in range(0, len(packets), 100):
+                sendp_with_retries(
+                    packets=packets[start:start + 100], interface=interface, logger=logger,
+                    context="send-arp-scan", retries=1, retry_delay=0.05, verbose=False,
+                )
+                time.sleep(1)
 
     @staticmethod
     def send_llmnr_mdns(interface, ip_mode):
