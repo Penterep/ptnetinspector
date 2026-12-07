@@ -390,6 +390,63 @@ class Send:
                 time.sleep(1)
 
     @staticmethod
+    def send_wol(interface, macs=None):
+        # Listen briefly first, to learn which targets already talk and which MACs
+        # the magic packets on the port wake, then send each target a magic packet
+        # over both transports. Without explicit MACs the heard targets are used.
+        if not Interface(interface).check_interface():
+            return
+        src_mac = get_if_hwaddr(interface).lower()
+        src_ip = get_if_addr(interface)
+        heard = set()
+        woken = set()
+
+        def magic_target(load):
+            index = load.find(b"\xff" * 6)
+            while index >= 0:
+                target = load[index + 6:index + 12]
+                if len(target) == 6 and load[index + 6:index + 102] == target * 16:
+                    return ":".join(f"{byte:02x}" for byte in target)
+                index = load.find(b"\xff" * 6, index + 1)
+            return None
+
+        def collect(pkt):
+            if not pkt.haslayer(Ether):
+                return
+            heard.add(pkt[Ether].src.lower())
+            if pkt.haslayer(Raw):
+                target = magic_target(bytes(pkt[Raw].load))
+                if target:
+                    woken.add(target)
+
+        sniff(iface=interface, timeout=6, store=False, prn=collect)
+        if macs:
+            targets = [(mac.lower(), "option") for mac in macs]
+        else:
+            targets = [(mac, "heard") for mac in sorted(woken)]
+        targets = [(mac, source) for mac, source in targets if mac not in (src_mac, "ff:ff:ff:ff:ff:ff")]
+        sent = convert_timestamp_to_date(time.time())
+        with open(get_csv_path("wol_probe.csv"), "w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["target", "source", "active", "sent"])
+            writer.writeheader()
+            for mac, source in targets:
+                writer.writerow({"target": mac, "source": source, "active": "yes" if mac in heard else "no", "sent": sent})
+        for _ in range(3):
+            for mac, _source in targets:
+                payload = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+                packets = [
+                    Ether(src=src_mac, dst="ff:ff:ff:ff:ff:ff", type=0x0842) / Raw(load=payload),
+                    Ether(src=src_mac, dst="ff:ff:ff:ff:ff:ff")
+                    / IP(src=src_ip, dst="255.255.255.255") / UDP(sport=random.randint(49152, 65535), dport=9)
+                    / Raw(load=payload),
+                ]
+                sendp_with_retries(
+                    packets=packets, interface=interface, logger=logger,
+                    context="send-wol", retries=1, retry_delay=0.05, verbose=False,
+                )
+            time.sleep(1)
+
+    @staticmethod
     def send_llmnr_mdns(interface, ip_mode):
         """Send LLMNR and mDNS queries to discover hosts and addresses.
 

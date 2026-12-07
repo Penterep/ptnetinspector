@@ -209,6 +209,14 @@ def _exit_usage_error(msg: str, json_output: bool) -> None:
     sys.exit(2)
 
 
+def _mac_list(value: str) -> list:
+    macs = [mac.strip() for mac in value.split(",") if mac.strip()]
+    if not macs or not all(is_valid_mac(mac) for mac in macs):
+        raise argparse.ArgumentTypeError(f"invalid MAC address list: {value}")
+    hexes = ["".join(ch for ch in mac if ch not in ":-.").lower() for mac in macs]
+    return [":".join(digits[i:i + 2] for i in range(0, 12, 2)) for digits in hexes]
+
+
 def parse_args() -> argparse.Namespace:
     """
     Parse command-line arguments for ptnetinspector.
@@ -242,6 +250,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("-tmpret", dest="tmp_retention", type=float, default=1800.0, help="temporary file retention in seconds (default: 1800)")
     parser.add_argument("-mac-flood-time", dest="mac_flood_time", type=int, default=45, help="MAC-FLOODING-DOS sustained flood duration in seconds (default: 45)")
     parser.add_argument("-fhrp-password", dest="fhrp_password", choices=["hide", "show"], default="hide", help="FHRP: print the captured plaintext password (default: hide)")
+    parser.add_argument("-wol-mac", dest="wol_macs", type=_mac_list, default=None, help="WOL-PROBE: MAC address(es) to wake, comma-separated (default: targets of magic packets heard on the port)")
 
     # Print help message if no arguments provided or "-h" is used
     if len(sys.argv) == 1 or "-h" in sys.argv:
@@ -346,6 +355,8 @@ def get_help() -> list:
             ["", "      VOICE-VLAN-PROBE      Voice VLAN disclosed to a device claiming to be an IP phone (active)"],
             ["", "      FHRP                  HSRP, VRRP or GLBP heard without authentication (gateway takeover possible)"],
             ["", "      FHRP-PROBE            Gateway takeover via an unauthenticated higher-priority FHRP hello (active)"],
+            ["", "      WOL                   Wake-on-LAN magic packets reach the port"],
+            ["", "      WOL-PROBE             Wake a device with an unauthenticated magic packet (active)"],
             ["", "      802-1X                Network does not have 802.1x deployed"],
             ["", "   Passive reconnaissance"],
             ["", "      4-INVENTORY           IPv4 devices and ports revealed by passive observation"],
@@ -399,6 +410,7 @@ def get_help() -> list:
             ["-tmpret", "Temporary file retention in seconds (default: 1800; set small for dev reset)"],
             ["-mac-flood-time", "Duration of the MAC-FLOODING-DOS sustained flood in seconds (default: 45)"],
             ["-fhrp-password", "FHRP: print the captured plaintext password (hide|show, default: hide)"],
+            ["-wol-mac", "WOL-PROBE: MAC address(es) to wake, comma-separated (default: targets of magic packets heard)"],
             ["-h", "Show this help message and exit"]
         ]},
         {"passive scan options (mode p)": [
@@ -467,6 +479,8 @@ def get_help() -> list:
             ["      ptnetinspector -ts VOICE-VLAN-PROBE -i eth0"],
             ["      ptnetinspector -ts FHRP -i eth0"],
             ["      ptnetinspector -ts FHRP-PROBE -i eth0"],
+            ["      ptnetinspector -ts WOL -i eth0"],
+            ["      ptnetinspector -ts WOL-PROBE -i eth0 -wol-mac 00:11:22:33:44:55"],
         ]}
     ]
 

@@ -996,6 +996,7 @@ _ACTIVE_PROBES = {
     "MAC-FLOODING": Send.send_mac_flood,
     "MAC-FLOODING-DOS": Send.send_mac_flood_dos,
     "ARP-SCAN": Send.send_arp_scan,
+    "WOL-PROBE": Send.send_wol,
 }
 # The MAC flooding probes put thousands of frames from random 02:00:00 source MACs
 # on the wire; drop them from their own capture so only the switch's forwarding is
@@ -1007,7 +1008,7 @@ _ACTIVE_PROBE_CAPTURE = 70
 
 class Run:
     @staticmethod
-    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None, target_codes=None, mac_flood_time=45):
+    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None, target_codes=None, mac_flood_time=45, wol_macs=None):
         """Run normal (passive/active/802.1x) scanning workflow.
 
         Args:
@@ -1078,6 +1079,8 @@ class Run:
                             continue
                         if code == "MAC-FLOODING-DOS":
                             probe(interface, mac_flood_time)
+                        elif code == "WOL-PROBE":
+                            probe(interface, wol_macs)
                         else:
                             probe(interface)
                     time.sleep(timeout if timeout and timeout > 0 else _ACTIVE_PROBE_CAPTURE)
