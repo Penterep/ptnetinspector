@@ -357,6 +357,7 @@ def get_help() -> list:
             ["", "      FHRP-PROBE            Gateway takeover via an unauthenticated higher-priority FHRP hello (active)"],
             ["", "      WOL                   Wake-on-LAN magic packets reach the port"],
             ["", "      WOL-PROBE             Wake a device with an unauthenticated magic packet (active)"],
+            ["", "      EAP-METHODS           802.1X authenticator offers weak EAP methods (EAP-MD5, LEAP) (active)"],
             ["", "      802-1X                Network does not have 802.1x deployed"],
             ["", "   Passive reconnaissance"],
             ["", "      4-INVENTORY           IPv4 devices and ports revealed by passive observation"],
@@ -481,6 +482,7 @@ def get_help() -> list:
             ["      ptnetinspector -ts FHRP-PROBE -i eth0"],
             ["      ptnetinspector -ts WOL -i eth0"],
             ["      ptnetinspector -ts WOL-PROBE -i eth0 -wol-mac 00:11:22:33:44:55"],
+            ["      ptnetinspector -ts EAP-METHODS -i eth0"],
         ]}
     ]
 

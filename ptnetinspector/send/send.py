@@ -447,6 +447,108 @@ class Send:
             time.sleep(1)
 
     @staticmethod
+    def send_eap_methods(interface):
+        # Act as a supplicant with an anonymous identity and read which EAP methods
+        # the authenticator offers; for each weak method it did not offer on its own,
+        # ask for it with an EAP-Nak and see whether the authenticator presents it.
+        if not Interface(interface).check_interface():
+            return
+        src_mac = get_if_hwaddr(interface)
+        pae_group = "01:80:c2:00:00:03"
+        weak_methods = [(4, "MD5-Challenge"), (5, "OTP"), (6, "GTC"), (17, "LEAP"), (26, "MSCHAPv2")]
+        method_names = {
+            1: "Identity", 4: "MD5-Challenge", 5: "OTP", 6: "GTC", 13: "TLS",
+            17: "LEAP", 18: "SIM", 21: "TTLS", 25: "PEAP", 43: "FAST", 55: "TEAP",
+            26: "MSCHAPv2",
+        }
+
+        def wanted(pkt):
+            return (
+                pkt.haslayer(EAPOL) and pkt.haslayer(EAP)
+                and pkt[Ether].src.lower() != src_mac.lower()
+            )
+
+        def exchange(frame, dst, timeout):
+            # Start sniffing before the stimulus leaves, so a reply that comes in a
+            # few milliseconds is not missed, and stop at the first EAP frame back.
+            holder: list = []
+
+            def stop(pkt):
+                holder.append(pkt)
+                return True
+
+            def stimulus():
+                sendp_with_retries(
+                    packets=Ether(src=src_mac, dst=dst) / frame,
+                    interface=interface, logger=logger, context="send-eap-methods",
+                    retries=1, retry_delay=0.05, verbose=False,
+                )
+
+            sniff(iface=interface, timeout=timeout, store=False, lfilter=wanted,
+                  stop_filter=stop, started_callback=stimulus)
+            return holder[0] if holder else None
+
+        def logoff(auth_mac):
+            sendp_with_retries(
+                packets=Ether(src=src_mac, dst=auth_mac) / EAPOL(version=1, type=2),
+                interface=interface, logger=logger, context="send-eap-methods-logoff",
+                retries=1, retry_delay=0.05, verbose=False,
+            )
+
+        def session(desired_type=None):
+            packet = exchange(EAPOL(version=1, type=1), pae_group, 8)
+            if packet is None:
+                return False, None
+            auth_mac = packet[Ether].src
+            request = packet[EAP]
+            if request.code != 1 or request.type != 1:
+                logoff(auth_mac)
+                return True, None
+            offer = exchange(
+                EAPOL(version=1, type=0) / EAP(code=2, id=request.id, type=1, identity="anonymous"),
+                auth_mac, 8,
+            )
+            if offer is None or offer[EAP].code == 4:
+                logoff(auth_mac)
+                return True, None
+            offered_type = offer[EAP].type
+            if desired_type is None or offered_type == desired_type:
+                logoff(auth_mac)
+                return True, offered_type
+            after_nak = exchange(
+                EAPOL(version=1, type=0) / EAP(code=2, id=offer[EAP].id, type=3, desired_auth_types=[desired_type]),
+                auth_mac, 8,
+            )
+            logoff(auth_mac)
+            if after_nak is None or after_nak[EAP].code == 4:
+                return True, offered_type
+            return True, after_nak[EAP].type
+
+        identity_seen = False
+        offered: dict[int, str] = {}
+
+        seen, offered_type = session()
+        identity_seen = identity_seen or seen
+        if offered_type is not None:
+            offered[offered_type] = method_names.get(offered_type, str(offered_type))
+
+        if identity_seen:
+            for method_type, _name in weak_methods:
+                if method_type in offered:
+                    continue
+                seen, offered_type = session(method_type)
+                identity_seen = identity_seen or seen
+                if offered_type is not None:
+                    offered[offered_type] = method_names.get(offered_type, str(offered_type))
+
+        with open(get_csv_path("eap_methods.csv"), "w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=["field", "value"])
+            writer.writeheader()
+            writer.writerow({"field": "identity", "value": "yes" if identity_seen else "no"})
+            for method_type in sorted(offered):
+                writer.writerow({"field": "offered", "value": f"{offered[method_type]}:{method_type}"})
+
+    @staticmethod
     def send_llmnr_mdns(interface, ip_mode):
         """Send LLMNR and mDNS queries to discover hosts and addresses.
 
