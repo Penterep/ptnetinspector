@@ -380,6 +380,171 @@ class Send:
             time.sleep(0.5)
 
     @staticmethod
+    def send_ip_source_guard_v4(interface):
+        Send._send_ip_source_guard(interface, 4)
+
+    @staticmethod
+    def send_ip_source_guard_v6(interface):
+        Send._send_ip_source_guard(interface, 6)
+
+    @staticmethod
+    def _send_ip_source_guard(interface, version):
+        # Probe IP source guard on the port: send probes to the gateway from the
+        # own address (a baseline that proves the path and the gateway answer)
+        # and from unused addresses of the same subnet, all from the real MAC.
+        # A gateway that resolves a spoofed address with ARP or NDP shows the
+        # switch forwarded it. Each probe is sent over ICMP and TCP so a gateway
+        # that drops one of them still answers, and every probe carries its own
+        # identifier so replies can be matched back. Unused addresses are only
+        # those that do not answer resolution, and resolution is never answered,
+        # so no live host is impersonated and no neighbor cache is poisoned.
+        if not Interface(interface).check_interface():
+            return
+        fieldnames = ["role", "ip", "probe", "id"]
+        csv_name = f"ip_source_guard_v{version}.csv"
+        src_mac = get_if_hwaddr(interface)
+        tcp_ports = (443, 80, 22)
+
+        def write_rows(rows):
+            with open(get_csv_path(csv_name), "w", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(rows)
+
+        def solicited_node(address):
+            low = int(ipaddress.IPv6Address(address)) & 0xFFFFFF
+            group = ipaddress.IPv6Address(int(ipaddress.IPv6Address("ff02::1:ff00:0")) | low)
+            return str(group), "33:33:ff:%02x:%02x:%02x" % (low >> 16, (low >> 8) & 0xFF, low & 0xFF)
+
+        def resolve(own_ip, targets, timeout):
+            frames = []
+            for target in targets:
+                if version == 4:
+                    frames.append(Ether(src=src_mac, dst="ff:ff:ff:ff:ff:ff") / ARP(op=1, hwsrc=src_mac, psrc=own_ip, pdst=target))
+                    continue
+                group, group_mac = solicited_node(target)
+                frames.append(
+                    Ether(src=src_mac, dst=group_mac) / IPv6(src=own_ip, dst=group, hlim=255)
+                    / ICMPv6ND_NS(tgt=target) / ICMPv6NDOptSrcLLAddr(lladdr=src_mac)
+                )
+            answered, _ = srp(frames, iface=interface, timeout=timeout, retry=1, verbose=False)
+            resolved = {}
+            for _, answer in answered:
+                if version == 4 and answer.haslayer(ARP) and answer[ARP].op == 2:
+                    resolved[answer[ARP].psrc] = answer[ARP].hwsrc
+                elif version == 6 and answer.haslayer(ICMPv6ND_NA):
+                    resolved[str(ipaddress.IPv6Address(answer[ICMPv6ND_NA].tgt))] = answer[Ether].src
+            return resolved
+
+        def own_network():
+            if version == 4:
+                return Send._arp_scan_network(interface)
+            entries = netifaces.ifaddresses(interface).get(netifaces.AF_INET6, [])
+            chosen = None
+            for entry in entries:
+                address = entry.get("addr", "").split("%")[0]
+                prefix = entry.get("netmask", "").split("/")[-1]
+                if not address or not prefix.isdigit():
+                    continue
+                network = ipaddress.ip_interface(f"{address}/{prefix}").network
+                if not is_link_local_ipv6(address):
+                    return address, network
+                chosen = chosen or (address, network)
+            return chosen if chosen else (None, None)
+
+        def find_gateway(own_ip):
+            gateways = get_gateway_addresses(interface, IPMode(version == 4, version == 6))
+            gateway = gateways[0].split("%")[0] if gateways else None
+            if gateway or version == 4:
+                return str(ipaddress.ip_address(gateway)) if gateway else None
+            neighbors = subprocess.run(["ip", "-6", "neigh", "show", "dev", interface], capture_output=True, text=True).stdout
+            for line in neighbors.splitlines():
+                if " router" in line and "FAILED" not in line:
+                    return line.split()[0]
+            solicitations = [
+                Ether(src=src_mac, dst="33:33:00:00:00:02") / IPv6(src=own_ip, dst="ff02::2", hlim=255)
+                / ICMPv6ND_RS() / ICMPv6NDOptSrcLLAddr(lladdr=src_mac),
+                Ether(src=src_mac, dst="33:33:00:00:00:02") / IPv6(src=own_ip, dst="ff02::2") / ICMPv6EchoRequest(),
+            ]
+            for _ in range(3):
+                answers = sniff(
+                    iface=interface, timeout=2, count=1,
+                    lfilter=lambda pkt: (
+                        (pkt.haslayer(ICMPv6ND_RA) or pkt.haslayer(ICMPv6EchoReply))
+                        and pkt[Ether].src != src_mac and is_link_local_ipv6(pkt[IPv6].src)
+                    ),
+                    started_callback=lambda: sendp(solicitations, iface=interface, verbose=False),
+                )
+                if answers:
+                    return answers[0][IPv6].src
+            return None
+
+        def candidates(network):
+            if version == 4:
+                for offset in range(1, min(network.num_addresses - 2, 64) + 1):
+                    yield str(network.broadcast_address - offset)
+                return
+            limit = 1 << min(network.max_prefixlen - network.prefixlen, 32)
+            for _ in range(64):
+                yield str(network.network_address + random.randrange(1, limit))
+
+        own_ip, network = own_network()
+        gateway = find_gateway(own_ip) if own_ip else None
+        gateway_mac = resolve(own_ip, [gateway], 3).get(gateway) if gateway else None
+        if not own_ip or not gateway or not gateway_mac:
+            write_rows([])
+            return
+
+        checked = []
+        for address in candidates(network):
+            if len(checked) == 8:
+                break
+            if address not in (own_ip, gateway) and address not in checked:
+                checked.append(address)
+        live = resolve(own_ip, checked, 2) if checked else {}
+        spoofed = [address for address in checked if address not in live][:3]
+
+        base_id = 0x7100 if version == 4 else 0x7200
+        base_port = 61000 if version == 4 else 62000
+        rows = []
+        for index, (role, address) in enumerate([("baseline", own_ip)] + [("spoofed", ip) for ip in spoofed]):
+            rows.append({"role": role, "ip": address, "probe": "icmp", "id": base_id + index})
+            for port_index, port in enumerate(tcp_ports):
+                rows.append({"role": role, "ip": address, "probe": f"tcp/{port}", "id": base_port + index * 10 + port_index})
+        write_rows(rows)
+
+        if version == 6:
+            link_local = own_ip if is_link_local_ipv6(own_ip) else next(iter(Interface(interface).get_interface_link_local_list()), own_ip)
+            for address in spoofed:
+                group, group_mac = solicited_node(address)
+                report = (
+                    Ether(src=src_mac, dst="33:33:00:00:00:16")
+                    / IPv6(src=link_local, dst="ff02::16", hlim=1)
+                    / IPv6ExtHdrHopByHop(options=[RouterAlert(value=0)])
+                    / ICMPv6MLReport2(records=[ICMPv6MLDMultAddrRec(dst=group, rtype=4)])
+                )
+                sendp_with_retries(
+                    packets=[report], interface=interface, logger=logger,
+                    context="send-ip-source-guard", retries=1, retry_delay=0.05, verbose=False,
+                )
+            time.sleep(0.5)
+
+        layer = IP if version == 4 else IPv6
+        echo = (lambda ident: ICMP(type=8, id=ident, seq=1)) if version == 4 else (lambda ident: ICMPv6EchoRequest(id=ident, seq=1))
+        for _ in range(2):
+            for row in rows:
+                if row["probe"] == "icmp":
+                    payload = echo(row["id"]) / Raw(load=b"\x00" * 32)
+                else:
+                    payload = TCP(sport=row["id"], dport=int(row["probe"].split("/")[1]), flags="S", seq=random.randint(0, 0xFFFFFFFF))
+                frame = Ether(src=src_mac, dst=gateway_mac) / layer(src=row["ip"], dst=gateway) / payload
+                sendp_with_retries(
+                    packets=[frame], interface=interface, logger=logger,
+                    context="send-ip-source-guard", retries=1, retry_delay=0.05, verbose=False,
+                )
+            time.sleep(1)
+
+    @staticmethod
     def send_mcast_group_join_v4(interface):
         # Subscribe to well-known sensitive IPv4 multicast groups (SAP session
         # announcements, PTP) so a port that may join them without a filter

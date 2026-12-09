@@ -359,6 +359,8 @@ def get_help() -> list:
             ["", "      WOL-PROBE             Wake a device with an unauthenticated magic packet (active)"],
             ["", "      EAP-METHODS           802.1X authenticator offers weak EAP methods (EAP-MD5, LEAP) (active)"],
             ["", "      PORT-SECURITY         Switch does not limit the number of MAC addresses on the port (active)"],
+            ["", "      4-IP-SOURCE-GUARD     Switch forwards packets with a spoofed source IPv4 address (active)"],
+            ["", "      6-IP-SOURCE-GUARD     Switch forwards packets with a spoofed source IPv6 address (active)"],
             ["", "      802-1X                Network does not have 802.1x deployed"],
             ["", "   Passive reconnaissance"],
             ["", "      4-INVENTORY           IPv4 devices and ports revealed by passive observation"],
@@ -485,6 +487,8 @@ def get_help() -> list:
             ["      ptnetinspector -ts WOL-PROBE -i eth0 -wol-mac 00:11:22:33:44:55"],
             ["      ptnetinspector -ts EAP-METHODS -i eth0"],
             ["      ptnetinspector -ts PORT-SECURITY -i eth0"],
+            ["      ptnetinspector -ts 4-IP-SOURCE-GUARD -i eth0"],
+            ["      ptnetinspector -ts 6-IP-SOURCE-GUARD -i eth0"],
         ]}
     ]
 
