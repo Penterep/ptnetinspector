@@ -89,3 +89,4 @@
 "Network","p","","PTV-NET-WOL-MISCONF","Wake-on-LAN magic packets reach the port and reveal devices that can be woken","WOL","PTL-NET-WOL-MISCONF"
 "Network","a","","PTV-NET-WOL-PROBE-MISCONF","A device can be woken up from the port with an unauthenticated Wake-on-LAN magic packet","WOL-PROBE","PTL-NET-WOL-PROBE-MISCONF"
 "Network","a","","PTV-NET-EAP-METHODS-MISCONF","Network accepts weak 802.1X authentication methods","EAP-METHODS","PTL-NET-EAP-METHODS-MISCONF"
+"Network","a","","PTV-NET-PORTSEC-MISCONF","Switch does not limit the number of MAC addresses on the port (no port security)","PORT-SECURITY","PTL-NET-PORTSEC-MISCONF"
