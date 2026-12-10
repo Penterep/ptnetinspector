@@ -151,6 +151,7 @@ display_logo(args.j, verbose_output)
     args.tmp_retention,
     args.targets,
     args.reverse_dns,
+    args.portsec_max,
 )
 
 if held_output is not None:
@@ -368,7 +369,7 @@ def ptnet_active():
         check_interface_status(Interface_object, interface)
         prepare_networks_file(interface, get_csv_path("networks.csv", interface))
         setup_iptables("a")
-        Run.run_normal_mode(interface, "a", ip_mode, None)
+        Run.run_normal_mode(interface, "a", ip_mode, None, target_codes=target_codes, mac_flood_time=args.mac_flood_time, wol_macs=args.wol_macs, portsec_max=args.portsec_max)
         handle_addresses(interface, ip_mode, check_addresses=check_addresses)
         create_vendor_csv()
         sort_all_csv(interface)
@@ -424,6 +425,7 @@ def ptnet_aggressive():
             chl,
             mtu,
             dns,
+            target_codes=target_codes,
         )
         handle_addresses(interface, ip_mode, check_addresses=check_addresses)
         create_vendor_csv()
@@ -544,6 +546,7 @@ def main():
         target_ips=set(target_ips) if target_ips else None,
         sip=sip,
         check_addresses=check_addresses,
+        fhrp_password=args.fhrp_password,
     )
 
     json_output_path = get_tmp_path(interface) / "ptnetinspector-output.json"

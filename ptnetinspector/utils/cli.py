@@ -209,6 +209,14 @@ def _exit_usage_error(msg: str, json_output: bool) -> None:
     sys.exit(2)
 
 
+def _mac_list(value: str) -> list:
+    macs = [mac.strip() for mac in value.split(",") if mac.strip()]
+    if not macs or not all(is_valid_mac(mac) for mac in macs):
+        raise argparse.ArgumentTypeError(f"invalid MAC address list: {value}")
+    hexes = ["".join(ch for ch in mac if ch not in ":-.").lower() for mac in macs]
+    return [":".join(digits[i:i + 2] for i in range(0, 12, 2)) for digits in hexes]
+
+
 def parse_args() -> argparse.Namespace:
     """
     Parse command-line arguments for ptnetinspector.
@@ -240,6 +248,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("-rdns", dest="reverse_dns", action="store_true", default=False)
     parser.add_argument("-ts", dest="target_codes", nargs="+", help="filter vulnerabilities by code (space-separated)")
     parser.add_argument("-tmpret", dest="tmp_retention", type=float, default=1800.0, help="temporary file retention in seconds (default: 1800)")
+    parser.add_argument("-mac-flood-time", dest="mac_flood_time", type=int, default=45, help="MAC-FLOODING-DOS sustained flood duration in seconds (default: 45)")
+    parser.add_argument("-portsec-max", dest="portsec_max", type=int, default=1, help="PORT-SECURITY: number of MAC addresses allowed on the port before it is vulnerable (default: 1, max 64)")
+    parser.add_argument("-fhrp-password", dest="fhrp_password", choices=["hide", "show"], default="hide", help="FHRP: print the captured plaintext password (default: hide)")
+    parser.add_argument("-wol-mac", dest="wol_macs", type=_mac_list, default=None, help="WOL-PROBE: MAC address(es) to wake, comma-separated (default: targets of magic packets heard on the port)")
 
     # Print help message if no arguments provided or "-h" is used
     if len(sys.argv) == 1 or "-h" in sys.argv:
@@ -327,15 +339,36 @@ def get_help() -> list:
             ["-ts", "Filter vulnerabilities by Test code (space-separated, e.g., -ts 4-MDNS 6-LLMNR)"],
             ["", "   Layer 2 and switching"],
             ["", "      TRUNK                 Port receives 802.1Q tagged frames (trunk port)"],
+            ["", "      DTP                   Port negotiates trunking with DTP (switch spoofing)"],
+            ["", "      DTP-PROBE             Port switches to trunk after a DTP desirable frame (active)"],
+            ["", "      MAC-FLOODING          Switch does not limit learned source MACs, port security missing (active)"],
+            ["", "      MAC-FLOODING-DOS      Switch stops forwarding under sustained MAC flooding, denial of service (active, destructive)"],
             ["", "      4-SNOOPING            IPv4 multicast delivered to ports that did not join (IGMP snooping)"],
             ["", "      6-SNOOPING            IPv6 multicast delivered to ports that did not join (MLD snooping)"],
+            ["", "      4-MCAST-GROUPS        Sensitive IPv4 multicast groups (IPTV, audio, industrial, PTP) readable from the port"],
+            ["", "      6-MCAST-GROUPS        Sensitive IPv6 multicast groups readable from the port"],
+            ["", "      4-MCAST-GROUPS-PROBE  Subscribe to a sensitive IPv4 multicast group and read its traffic (active)"],
+            ["", "      6-MCAST-GROUPS-PROBE  Subscribe to a sensitive IPv6 multicast group and read its traffic (active)"],
             ["", "      4-ISOLATION           IPv4 hosts in the same VLAN reachable directly at layer 2 (no port isolation)"],
             ["", "      6-ISOLATION           IPv6 hosts in the same VLAN reachable directly at layer 2 (no port isolation)"],
+            ["", "      ARP-SCAN              Identify IPv4 hosts in the subnet with an ARP sweep (active)"],
+            ["", "      VOICE-VLAN            Voice VLAN advertised to the port (CDP, LLDP-MED) or IP telephony in the data VLAN"],
+            ["", "      VOICE-VLAN-PROBE      Voice VLAN disclosed to a device claiming to be an IP phone (active)"],
+            ["", "      FHRP                  HSRP, VRRP or GLBP heard without authentication (gateway takeover possible)"],
+            ["", "      FHRP-PROBE            Gateway takeover via an unauthenticated higher-priority FHRP hello (active)"],
+            ["", "      WOL                   Wake-on-LAN magic packets reach the port"],
+            ["", "      WOL-PROBE             Wake a device with an unauthenticated magic packet (active)"],
+            ["", "      EAP-METHODS           802.1X authenticator offers weak EAP methods (EAP-MD5, LEAP) (active)"],
+            ["", "      PORT-SECURITY         Switch does not limit the number of MAC addresses on the port (active)"],
+            ["", "      4-IP-SOURCE-GUARD     Switch forwards packets with a spoofed source IPv4 address (active)"],
+            ["", "      6-IP-SOURCE-GUARD     Switch forwards packets with a spoofed source IPv6 address (active)"],
             ["", "      802-1X                Network does not have 802.1x deployed"],
             ["", "   Passive reconnaissance"],
             ["", "      4-INVENTORY           IPv4 devices and ports revealed by passive observation"],
             ["", "      6-INVENTORY           IPv6 devices and ports revealed by passive observation"],
             ["", "      LOCAL                 Local information of the tester's host, DHCP servers on public addresses"],
+            ["", "      4-DHCP                Settings handed out by DHCP servers, boot, proxy or vendor options (active)"],
+            ["", "      6-DHCP                Settings handed out by DHCPv6 servers, boot or vendor options (active)"],
             ["", "      6-PREDICT-GLOBIP      Device uses predictable IPv6 global address"],
             ["", "      6-PREDICT-LINKLOCALIP Device uses predictable IPv6 link-local address"],
             ["", "   Name and service discovery"],
@@ -382,6 +415,10 @@ def get_help() -> list:
             ["-6", "Only IPv6 traffic"],
             ["", "   default: IPv6 only; add -4 to also scan IPv4"],
             ["-tmpret", "Temporary file retention in seconds (default: 1800; set small for dev reset)"],
+            ["-mac-flood-time", "Duration of the MAC-FLOODING-DOS sustained flood in seconds (default: 45)"],
+            ["-portsec-max", "PORT-SECURITY: number of MAC addresses allowed on the port before it is vulnerable (default: 1, max 64)"],
+            ["-fhrp-password", "FHRP: print the captured plaintext password (hide|show, default: hide)"],
+            ["-wol-mac", "WOL-PROBE: MAC address(es) to wake, comma-separated (default: targets of magic packets heard)"],
             ["-h", "Show this help message and exit"]
         ]},
         {"passive scan options (mode p)": [
@@ -439,8 +476,25 @@ def get_help() -> list:
             ["      ptnetinspector -ts LOCAL -i eth0"],
             ["      ptnetinspector -ts 4-SNOOPING -i eth0"],
             ["      ptnetinspector -ts 6-SNOOPING -i eth0"],
+            ["      ptnetinspector -ts 4-MCAST-GROUPS -i eth0"],
+            ["      ptnetinspector -ts 6-MCAST-GROUPS -i eth0"],
+            ["      ptnetinspector -ts 4-MCAST-GROUPS-PROBE -i eth0"],
+            ["      ptnetinspector -ts 6-MCAST-GROUPS-PROBE -i eth0"],
             ["      ptnetinspector -ts 4-ISOLATION -i eth0"],
             ["      ptnetinspector -ts 6-ISOLATION -i eth0"],
+            ["      ptnetinspector -ts ARP-SCAN -i eth0"],
+            ["      ptnetinspector -ts VOICE-VLAN -i eth0"],
+            ["      ptnetinspector -ts VOICE-VLAN-PROBE -i eth0"],
+            ["      ptnetinspector -ts FHRP -i eth0"],
+            ["      ptnetinspector -ts FHRP-PROBE -i eth0"],
+            ["      ptnetinspector -ts 4-DHCP -i eth0"],
+            ["      ptnetinspector -ts 6-DHCP -i eth0"],
+            ["      ptnetinspector -ts WOL -i eth0"],
+            ["      ptnetinspector -ts WOL-PROBE -i eth0 -wol-mac 00:11:22:33:44:55"],
+            ["      ptnetinspector -ts EAP-METHODS -i eth0"],
+            ["      ptnetinspector -ts PORT-SECURITY -i eth0"],
+            ["      ptnetinspector -ts 4-IP-SOURCE-GUARD -i eth0"],
+            ["      ptnetinspector -ts 6-IP-SOURCE-GUARD -i eth0"],
         ]}
     ]
 
@@ -1206,6 +1260,7 @@ def parameter_control(
     tmp_retention,
     targets,
     reverse_dns=False,
+    portsec_max=1,
 ) -> tuple:
     """
     Checks and validates inserted parameters. Returns all variables if no error, otherwise prints errors and exits.
@@ -1263,6 +1318,10 @@ def parameter_control(
         ip_mode = inferred_ip_mode
 
     _require_fakera_params(validated_target_codes, prefix, dns, list_error)
+
+    if portsec_max is not None and not (1 <= portsec_max <= 64):
+        list_error.append("The -portsec-max value must be between 1 and 64.")
+        list_error.append("To test the switch under a large number of MAC addresses, use the MAC-FLOODING test instead.")
 
     if type is None:
         type = inferred_type if inferred_type else ["a"]

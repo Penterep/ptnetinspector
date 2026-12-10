@@ -242,14 +242,17 @@ def _forked_target(fn, args):
 
 class Sniff:
     @staticmethod
-    def scan_async(interface):
+    def scan_async(interface, bpf_filter=None):
         """
         Start asynchronous sniffing.
 
-        input: interface (str)
+        input: interface (str), bpf_filter (str or None)
         output: AsyncSniffer object
         """
-        packets = AsyncSniffer(iface=interface)
+        if bpf_filter:
+            packets = AsyncSniffer(iface=interface, filter=bpf_filter)
+        else:
+            packets = AsyncSniffer(iface=interface)
 
         # # Store original stop method
         # original_stop = packets.stop
@@ -362,6 +365,30 @@ class Save:
                     writer.writerow({"Group": group})
         except OSError as error:
             logger.debug("Could not record joined multicast groups: %s", error)
+
+    @staticmethod
+    def save_voice_frames(interface, packets):
+        """Record CDP and LLDP frames as exact bytes.
+
+        The packet timeline stores each frame as a one-line dump with whitespace
+        collapsed, which drops a byte from a binary frame that contains repeated
+        spaces and shifts every byte after it. The voice VLAN lives in a binary
+        TLV, so it is read from these untouched bytes instead.
+        """
+        try:
+            with open(get_csv_path("voice_frames.csv"), "a", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=["MAC", "Frame"])
+                for packet in packets:
+                    raw = bytes(packet)
+                    if len(raw) < 22:
+                        continue
+                    is_lldp = raw[12:14] == b"\x88\xcc"
+                    is_cdp = raw[12:14] < b"\x06\x00" and raw[17:22] == b"\x00\x00\x0c\x20\x00"
+                    if is_lldp or is_cdp:
+                        mac = ":".join(f"{byte:02x}" for byte in raw[6:12])
+                        writer.writerow({"MAC": mac, "Frame": raw.hex()})
+        except OSError as error:
+            logger.debug("Could not record voice frames: %s", error)
 
     @staticmethod
     def save_packets(interface, ip_mode, packets):
@@ -960,9 +987,32 @@ class Save:
         Fingerprint(mac, hop_limit, iid_type,
                     reachable_time, retrans_time, router_lft).save()
 
+_ACTIVE_PROBES = {
+    "VOICE-VLAN-PROBE": Send.send_voice_phone,
+    "FHRP-PROBE": Send.send_fhrp_takeover,
+    "4-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v4,
+    "6-MCAST-GROUPS-PROBE": Send.send_mcast_group_join_v6,
+    "DTP-PROBE": Send.send_dtp_desirable,
+    "MAC-FLOODING": Send.send_mac_flood,
+    "MAC-FLOODING-DOS": Send.send_mac_flood_dos,
+    "ARP-SCAN": Send.send_arp_scan,
+    "WOL-PROBE": Send.send_wol,
+    "EAP-METHODS": Send.send_eap_methods,
+    "PORT-SECURITY": Send.send_port_security,
+    "4-IP-SOURCE-GUARD": Send.send_ip_source_guard_v4,
+    "6-IP-SOURCE-GUARD": Send.send_ip_source_guard_v6,
+}
+# The MAC flooding probes put thousands of frames from random 02:00:00 source MACs
+# on the wire; drop them from their own capture so only the switch's forwarding is
+# recorded and the capture stays small.
+_MAC_FLOOD_CODES = {"MAC-FLOODING", "MAC-FLOODING-DOS"}
+_MAC_FLOOD_FILTER = "not (ether[6] = 0x02 and ether[7] = 0x00 and ether[8] = 0x00)"
+_ACTIVE_PROBE_CAPTURE = 70
+
+
 class Run:
     @staticmethod
-    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None):
+    def run_normal_mode(interface, mode, ip_mode, timeout, csv_lock=None, target_codes=None, mac_flood_time=45, wol_macs=None, portsec_max=1):
         """Run normal (passive/active/802.1x) scanning workflow.
 
         Args:
@@ -1013,6 +1063,7 @@ class Run:
                 with _csv_guard():
                     Time.save_start_end(finish_time)
                     Save.save_joined_groups(interface)
+                    Save.save_voice_frames(interface, pkts)
                     Save.save_packets(interface, ip_mode, pkts)
 
             if mode == "a":
@@ -1020,6 +1071,29 @@ class Run:
                 multicast_ipv4_responder = None
                 multicast_ipv6_stop_event = None
                 multicast_ipv4_stop_event = None
+                selected_codes = {code.upper() for code in target_codes} if target_codes else set()
+                active_probes = [probe for code, probe in _ACTIVE_PROBES.items() if code in selected_codes]
+                if active_probes:
+                    probe_filter = _MAC_FLOOD_FILTER if selected_codes & _MAC_FLOOD_CODES else None
+                    probe_capture = Sniff.scan_async(interface, probe_filter)
+                    probe_capture.start()
+                    time.sleep(1)
+                    for code, probe in _ACTIVE_PROBES.items():
+                        if code not in selected_codes:
+                            continue
+                        if code == "MAC-FLOODING-DOS":
+                            probe(interface, mac_flood_time)
+                        elif code == "WOL-PROBE":
+                            probe(interface, wol_macs)
+                        elif code == "PORT-SECURITY":
+                            probe(interface, portsec_max)
+                        else:
+                            probe(interface)
+                    time.sleep(timeout if timeout and timeout > 0 else _ACTIVE_PROBE_CAPTURE)
+                    probe_capture.stop()
+                    with _csv_guard():
+                        Save.save_voice_frames(interface, probe_capture.results)
+                        Save.save_packets(interface, ip_mode, probe_capture.results)
                 pkts = Sniff.scan_async(interface)
                 pkts.start()
                 time.sleep(1)
@@ -1130,7 +1204,7 @@ class Run:
                 sort_csv_role_node(interface, get_csv_path("role_node.csv", interface))
 
     @staticmethod
-    def run_aggressive_mode(interface, ip_mode, prefix_len, network, source_mac, source_ip, rpref, duration, period, chl, mtu, dns):
+    def run_aggressive_mode(interface, ip_mode, prefix_len, network, source_mac, source_ip, rpref, duration, period, chl, mtu, dns, target_codes=None):
         """Run aggressive scanning workflow (active senders + parallel capture).
 
         Spawns multiple processes to flood RA/NS/RS and concurrently run normal
@@ -1171,7 +1245,7 @@ class Run:
             target=_forked_target,
             args=(SendIPv6.react_to_NS_RS, [interface, prefix_len, network, source_mac, source_ip, rpref, chl, mtu, dns, duration]))
         active_scan = multiprocessing.Process(
-            target=_forked_target, args=(Run.run_normal_mode, [interface, "a", ip_mode, duration, csv_lock]))
+            target=_forked_target, args=(Run.run_normal_mode, [interface, "a", ip_mode, duration, csv_lock, target_codes]))
         passive_scan = multiprocessing.Process(
             target=_forked_target, args=(Run.run_normal_mode, [interface, "p", ip_mode, duration, csv_lock]))
 
