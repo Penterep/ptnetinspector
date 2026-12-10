@@ -381,3 +381,15 @@ Version 0.2.5
   address; the interface address check runs only after the mode is inferred from `-ts`
 - Ctrl+C stops the whole scan process tree, and a cached scan is reused only when it finished
 - In passive mode without `-smac`, the tester's own frames are left out
+
+Version 0.2.6
+-------------
+- Added tests selectable with `-ts`: VOICE-VLAN, VOICE-VLAN-PROBE, FHRP, FHRP-PROBE,
+  4-/6-MCAST-GROUPS, 4-/6-MCAST-GROUPS-PROBE, DTP, DTP-PROBE, 4-/6-DHCP, MAC-FLOODING,
+  MAC-FLOODING-DOS, ARP-SCAN, WOL, WOL-PROBE, EAP-METHODS, PORT-SECURITY and
+  4-/6-IP-SOURCE-GUARD
+- Added options `-fhrp-password` (hide|show), `-mac-flood-time`, `-wol-mac` and `-portsec-max`
+- Active tests send their own probes only when they are selected with `-ts`, with their own
+  capture window around the probe
+- CDP and LLDP frames are stored byte for byte in `voice_frames.csv`
+- TRUNK detects a trunk also from untagged PVST+ BPDUs of the native VLAN
